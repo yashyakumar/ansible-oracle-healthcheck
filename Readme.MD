@@ -22,8 +22,9 @@ How to run:
     ansible-playbook health_check.yaml -i inventory.ini --ask-vault-pass
 
 Screeshot of the Report:
-![Health Check HTML Report](<Screenshot from 2026-03-16 10-53-43.png>) 
-![Health Check HTML Report](<Screenshot from 2026-03-16 10-53-17.png>)
+![Health Check HTML Report](html_page1.png) 
+![Health Check HTML Report](Html_page2.png)
+
 
 Production Considerations:
 Configure Harshicorp Vault/AWS Secrets manager for retrieving password
