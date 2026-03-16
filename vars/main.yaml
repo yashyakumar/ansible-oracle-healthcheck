@@ -1,0 +1,9 @@
+ORACLE_HOME: "/opt/oracle/product/23ai/dbhomeFree"
+ORACLE_SID: "FREE"
+ORACLE_BASE: "/opt/oracle"
+user: "sys"
+service: "FREEPDB1"
+monitor_user: "dba_monitor"
+db_grants:
+  - "CREATE SESSION"
+  - SELECT_CATALOG_ROLE

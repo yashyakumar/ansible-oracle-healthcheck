@@ -1,0 +1,123 @@
+- hosts: local
+  vars_files:
+    - vars/main.yaml
+    - vars/secrets.yaml
+  environment:
+    ORACLE_HOME: "{{ ORACLE_HOME }}"
+    ORACLE_SID: "{{ ORACLE_SID }}"
+    PATH: "{{ ORACLE_HOME }}/bin:{{ ansible_env.PATH }}"
+    ORACLE_BASE: "{{ ORACLE_BASE }}"
+  tasks:
+    - name: Create a DB monitoring User
+      shell: |
+        sqlplus -s "{{ user }}/{{ password }}@{{ service }}" as sysdba <<EOF
+        SET FEEDBACK OFF
+
+        DECLARE
+          v_count NUMBER;
+          v_user varchar2(128) := upper('{{ monitor_user }}');
+        BEGIN
+
+          SELECT COUNT(*) INTO v_count
+          FROM dba_users
+          WHERE username = v_user;
+
+          IF v_count = 0 THEN
+            EXECUTE IMMEDIATE 'CREATE USER '||v_user|| ' IDENTIFIED BY "{{ db_monitor_password }}"';
+          END IF;
+
+          {% for grant in db_grants %}
+          BEGIN
+            EXECUTE IMMEDIATE 'GRANT {{ grant }} TO '||v_user;
+          EXCEPTION
+            WHEN OTHERS THEN 
+             DBMS_OUTPUT.PUT_LINE('Grant {{ grant }} failed for ' || v_user);
+          END;
+          {% endfor %}
+
+        END;
+        /
+        EXIT;
+        EOF
+      register: user_creation
+      no_log: true     
+    - debug:
+       var: user_creation.stdout
+    - name: Fetch the status of the DB
+      shell: |
+        sqlplus -s "{{ user }}/{{ password }}@{{ service }}" as sysdba <<EOF
+        SET PAGESIZE 0
+        SET LINESIZE 200
+        SET FEEDBACK OFF
+        SET HEADING OFF
+        SET COLSEP ','
+        select d.name,d.open_mode,i.instance_name,i.status,i.version
+        from v\$database d, v\$instance i;
+        exit;
+        EOF
+      register: sql_output
+      no_log: true
+    - debug:
+       var: sql_output.stdout
+    - name: Check tablespace usage
+      shell: |
+       sqlplus -s "{{ user }}/{{ password }}@{{ service }}" as sysdba <<EOF
+       SET PAGESIZE 0
+       SET LINESIZE 200
+       SET FEEDBACK OFF
+       SET HEADING OFF
+       set COLSEP ','
+
+       SELECT
+        b.tablespace_name,
+        ROUND(total,2) AS total,
+        ROUND((b.total - a.free),2) AS used,
+        ROUND(a.free,2) AS free,
+        ROUND(((total-free)/total)*100,2) AS pct_used
+        FROM
+        (SELECT tablespace_name,
+              SUM(bytes)/1024/1024 AS free
+              FROM dba_free_space
+              GROUP BY tablespace_name) a,
+        (SELECT tablespace_name,
+              SUM(bytes)/1024/1024 AS total
+              FROM dba_data_files
+              GROUP BY tablespace_name) b
+        WHERE a.tablespace_name = b.tablespace_name;
+
+        EXIT;
+        EOF
+      register: tbs_output
+      no_log: true
+    - debug:
+       var: tbs_output.stdout
+    - name: Check Invalid Object 
+      shell: |
+       sqlplus -s "{{ user }}/{{ password }}@{{ service }}" as sysdba <<EOF
+       SET PAGESIZE 0
+       SET LINESIZE 1000
+       SET FEEDBACK OFF
+       SET HEADING OFF
+       set COLSEP ','
+       select owner,object_name,object_type,
+       last_ddl_time,status 
+       from dba_objects
+       where status='INVALID';
+       exit;
+       EOF;
+      register: invalid
+      no_log: true
+    - debug:
+       var: invalid.stdout
+
+    - name: Alert LOg Check
+      shell: tail -50 "{{ ORACLE_BASE }}/diag/rdbms/{{ ORACLE_SID|lower }}/{{ ORACLE_SID }}/trace/alert_{{ ORACLE_SID }}.log" | grep -i "ORA-"
+      ignore_errors: yes
+      register: alert_ora
+    - debug:
+       var: alert_ora.stdout
+
+    - name: Generate HTML Report
+      template:
+        src: "templates/reports.html.j2"
+        dest: "/tmp/oracle_health_{{ ansible_date_time.date }}.html"

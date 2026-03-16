@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Database Health Report</title>
+
+<style>
+body {
+    background-color: lightgrey;
+    font-family: Arial, sans-serif;
+}
+
+table {
+    border-collapse: collapse;
+}
+
+th, td {
+    padding: 6px 10px;
+    border: 1px solid black;
+}
+
+th {
+    background-color: #4CAF50;
+    color: white;
+}
+
+.critical {
+    background-color: #ff4d4d;
+    color: white;
+}
+
+.warning {
+    background-color: #ffcc00;
+}
+
+.good {
+    background-color: #90EE90;
+}
+</style>
+
+</head>
+
+<body>
+
+{# ---------- PREPROCESS VARIABLES ---------- #}
+
+{% set alert_lines = alert_ora.stdout.split('\n') | select | list %}
+{% set total_errors = alert_lines | length %}
+{% set db_rows = sql_output.stdout.split('\n') | select | list %}
+{% set tbs_rows = tbs_output.stdout.split('\n') | select | list %}
+{% set user_created = monitor_user %}
+{% set threshold = 85 %}
+{% set ns = namespace(high_tbs=0) %}
+
+{% for row in tbs_rows %}
+{% set cols = row.split(',') %}
+{% set pct = cols[4] | trim | float %}
+{% if pct > threshold %}
+{% set ns.high_tbs = ns.high_tbs + 1 %}
+{% endif %}
+{% endfor %}
+
+{# ---------- SUMMARY ---------- #}
+
+<p><b>Generated:</b> {{ ansible_date_time.iso8601 }}</p>
+
+<h2>Database Health Summary</h2>
+
+<p><b>{{ ns.high_tbs }}</b> of <b>{{ tbs_rows|length }}</b> tablespaces above {{ threshold }}%</p>
+
+<p><b>{{ total_errors }}</b> ORA- errors found in alert log</p>
+
+<hr>
+
+<h2>DB Basic Details : {{ ORACLE_SID }}</h2>
+
+<table>
+<tr>
+<th>DB NAME</th>
+<th>Mode</th>
+<th>Instance Name</th>
+<th>Instance Status</th>
+<th>DB Version</th>
+</tr>
+
+{% for row in db_rows %}
+{% set cols = row.split(',') %}
+<tr>
+<td>{{ cols[0] }}</td>
+<td>{{ cols[1] }}</td>
+<td>{{ cols[2] }}</td>
+<td>{{ cols[3] }}</td>
+<td>{{ cols[4] }}</td>
+</tr>
+{% endfor %}
+
+</table>
+
+<br>
+<h2> User Creation and Privileges </h2>
+<table>
+	<tr>
+		<th>User Created</th>
+		<th>Privileges given</th>
+	</tr>
+	{% for grant in db_grants %}
+	<tr>
+		<td>{{ user_created }}</td>
+		<td>{{ grant }}</td
+	</tr>
+	{% endfor %}
+</table>
+<br>
+<h2>Tablespace Usage Details</h2>
+
+<table>
+
+<tr>
+<th>Tablespace</th>
+<th>Total MB</th>
+<th>Used MB</th>
+<th>Free MB</th>
+<th>% Used</th>
+</tr>
+
+{% for row in tbs_rows %}
+{% set cols = row.split(',') %}
+{% set pct = cols[4] | trim | float %}
+
+<tr>
+<td>{{ cols[0] }}</td>
+<td>{{ cols[1] }}</td>
+<td>{{ cols[2] }}</td>
+<td>{{ cols[3] }}</td>
+
+{% if pct > 85 %}
+<td class="critical">{{ pct }}</td>
+
+{% elif pct > 70 %}
+<td class="warning">{{ pct }}</td>
+
+{% else %}
+<td class="good">{{ pct }}</td>
+
+{% endif %}
+
+</tr>
+
+{% endfor %}
+
+</table>
+
+<br>
+
+<h2>Invalid Objects</h2>
+<table>
+<tr>
+	<th>Owner</th>
+	<th>Object_Name</th>
+	<th>Object_Type</th>
+	<th>Last_DDL_Time</th>
+	<th>Status</th>
+</tr>
+{% set invalid_rows=invalid.stdout.split('\n')  %}
+{% for object in invalid_rows if object %}
+{% set cols=object.split(',') %}
+<tr>
+	<td>{{ cols[0] }}</td>
+	<td>{{ cols[1] }}</td>
+	<td>{{ cols[2] }}</td>
+	<td>{{ cols[3] }}</td>
+	<td>{{ cols[4] }}</td>
+</tr>
+{% endfor %}
+</table>
+
+<h2>Alert Log Errors</h2>
+
+<ul>
+{% for line in alert_lines %}
+<li>{{ line }}</li>
+{% endfor %}
+</ul>
+
+</body>
+</html>
